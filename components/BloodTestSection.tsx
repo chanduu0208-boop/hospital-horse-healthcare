@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from "react";
-import { Plus, Camera, Image as ImageIcon, Trash2, TestTube2, AlertCircle, Calendar, X } from "lucide-react";
+import { Plus, Camera, Image as ImageIcon, Trash2, TestTube2, AlertCircle, Calendar, X, ChevronDown } from "lucide-react";
 import { Horse, BloodTestRecord, BloodTestItemValue, WeightSession } from "@/lib/types";
 import { BLOOD_TEST_PRESETS, findPreset } from "@/lib/bloodTestConfig";
 import PhotoCapture from "./PhotoCapture";
@@ -363,6 +363,9 @@ export default function BloodTestSection({ horse, onUpdate }: { horse: Horse; on
   const [visibleDateCount, setVisibleDateCount] = useState(DEFAULT_VISIBLE_DATES);
   const [viewingPhoto, setViewingPhoto] = useState<string | null>(null);
   const [editingCell, setEditingCell] = useState<{ recordId: string; key: string } | null>(null);
+  const [showAllItems, setShowAllItems] = useState(false);
+  const [extraKeys, setExtraKeys] = useState<string[]>([]);
+  const [collapsedCats, setCollapsedCats] = useState<Set<string>>(new Set());
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFiredRef = useRef(false);
 
@@ -462,6 +465,31 @@ export default function BloodTestSection({ horse, onUpdate }: { horse: Horse; on
     return cats;
   }, [checklist]);
 
+  // スクロールを減らすため、通常は表示中の日付に値がある項目だけを出す。
+  // 未入力の項目は「項目を追加」で個別に、または「全項目を表示」でまとめて出せる。
+  const filledKeys = new Set<string>();
+  displayedMaps.forEach((m) => m.forEach((_, k) => filledKeys.add(k)));
+  const isRowVisible = (key: string) => showAllItems || filledKeys.has(key) || extraKeys.includes(key);
+  const hiddenItems = checklist.filter((i) => !isRowVisible(i.key));
+  const visibleRowCount = checklist.length - hiddenItems.length;
+
+  const toggleCategory = (cat: string) => {
+    setCollapsedCats((prev) => {
+      const next = new Set(prev);
+      if (next.has(cat)) next.delete(cat); else next.add(cat);
+      return next;
+    });
+  };
+
+  const handleAddRow = (key: string) => {
+    if (!key) return;
+    setExtraKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+    const cat = checklist.find((i) => i.key === key)?.category;
+    if (cat) setCollapsedCats((prev) => { const next = new Set(prev); next.delete(cat); return next; });
+    const firstCol = displayedRecords[0];
+    if (firstCol) setEditingCell({ recordId: firstCol.id, key });
+  };
+
   const selectedItem = selectedItemKey ? checklist.find((i) => i.key === selectedItemKey) : null;
   const selectedHistory = useMemo(() => {
     if (!selectedItemKey) return [];
@@ -523,14 +551,26 @@ export default function BloodTestSection({ horse, onUpdate }: { horse: Horse; on
             </tr>
           </thead>
           <tbody>
-            {categories.map((cat) => (
+            {categories.map((cat) => {
+              const rows = checklist.filter((i) => i.category === cat && isRowVisible(i.key));
+              if (rows.length === 0) return null;
+              const collapsed = collapsedCats.has(cat);
+              return (
               <React.Fragment key={cat}>
                 <tr>
-                  <td colSpan={displayedRecords.length + 1} className="pt-2.5 pb-1 pl-1 text-[10px] font-bold text-gray-400">
-                    {cat}
+                  <td colSpan={displayedRecords.length + 1} className="pt-2.5 pb-1 pl-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory(cat)}
+                      className="flex items-center gap-1 text-[10px] font-bold text-gray-400 hover:text-gray-600"
+                    >
+                      <ChevronDown size={11} className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                      {cat}
+                      <span className="font-normal">（{rows.length}項目）</span>
+                    </button>
                   </td>
                 </tr>
-                {checklist.filter((i) => i.category === cat).map((item, idx) => (
+                {!collapsed && rows.map((item, idx) => (
                   <tr key={item.key} className={idx % 2 === 1 ? "bg-gray-50" : ""}>
                     <td
                       onClick={() => setSelectedItemKey(item.key)}
@@ -594,9 +634,44 @@ export default function BloodTestSection({ horse, onUpdate }: { horse: Horse; on
                   </tr>
                 ))}
               </React.Fragment>
-            ))}
+              );
+            })}
           </tbody>
         </table>
+      </div>
+
+      {visibleRowCount === 0 && (
+        <p className="text-xs text-gray-400 mt-2">入力済みの項目はまだありません。下の「項目を追加」から選ぶと、すぐ入力できます。</p>
+      )}
+
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {hiddenItems.length > 0 && (
+          <select
+            value=""
+            onChange={(e) => handleAddRow(e.target.value)}
+            className="text-xs text-purple-700 font-medium bg-purple-50 border border-purple-100 rounded-lg px-2 py-1.5 max-w-full focus:outline-none focus:ring-2 focus:ring-purple-300"
+          >
+            <option value="">＋ 項目を追加して入力</option>
+            {categories.map((cat) => {
+              const items = hiddenItems.filter((i) => i.category === cat);
+              if (items.length === 0) return null;
+              return (
+                <optgroup key={cat} label={cat}>
+                  {items.map((i) => (
+                    <option key={i.key} value={i.key}>{i.label}</option>
+                  ))}
+                </optgroup>
+              );
+            })}
+          </select>
+        )}
+        <button
+          type="button"
+          onClick={() => { setShowAllItems((v) => !v); setEditingCell(null); }}
+          className="text-xs text-gray-500 font-medium bg-gray-100 hover:bg-gray-200 px-2.5 py-1.5 rounded-lg transition-colors"
+        >
+          {showAllItems ? "入力済みの項目だけ表示" : `全${checklist.length}項目を表示`}
+        </button>
       </div>
 
       {columnsSource.length > visibleDateCount && (
@@ -606,10 +681,6 @@ export default function BloodTestSection({ horse, onUpdate }: { horse: Horse; on
         >
           もっと見る（+{Math.min(3, columnsSource.length - visibleDateCount)}日分）
         </button>
-      )}
-
-      {sorted.length === 0 && (
-        <p className="text-xs text-gray-400 mt-2">まだ記録がありません。「本日」列の数値欄をタップして入力を始められます。</p>
       )}
 
       {displayedRecords.some((r) => r.notes) && (
